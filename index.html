@@ -109,7 +109,10 @@ capture.addEventListener('click',async()=>{
 window.addEventListener('message',event=>{
   if(!connected||event.origin!==parentOrigin||event.source!==openerWindow||!sending)return;
   if(event.data?.type==='PDI_CAPTURE_ACK'&&event.data.token===token){
-    sending=false;cancelled=true;capture.disabled=true;status.textContent='Captura recibida por CONTROL PDI.';window.close();
+    sending=false;cancelled=true;capture.disabled=true;status.textContent='Captura recibida por CONTROL PDI. Volviendo…';
+    // Intenta devolver el foco solo después de confirmar que la imagen llegó.
+    try{openerWindow.focus();}catch(_){}
+    window.close();
   }
 });
 cancel.addEventListener('click',()=>{
