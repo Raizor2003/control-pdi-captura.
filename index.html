@@ -29,8 +29,7 @@ body.floating small{font-size:10px;margin-top:5px}
 <h1>Captura de pantalla del VAS</h1>
 <p id="instructions">Preparando la pantalla de captura…</p>
 <button id="float" type="button" disabled>Activar panel flotante</button>
-<button id="capture" class="primary" type="button" disabled>Capturar ventana del VAS</button>
-<button id="screen" type="button" disabled>Capturar pantalla completa</button>
+<button id="capture" class="primary" type="button" disabled>Capturar pantalla completa</button>
 <p id="status" role="status" aria-live="polite">Comprobando conexión con CONTROL PDI…</p>
 <button id="cancel" type="button">Cancelar</button>
 <small>La imagen se envía a CONTROL PDI. No se publica ni se almacena en GitHub.</small>
@@ -42,7 +41,7 @@ const token=params.get('token')||'';
 const parentOrigin=params.get('parentOrigin')||'';
 const openerWindow=window.opener;
 const panel=document.getElementById('panel'),capture=document.getElementById('capture'),cancel=document.getElementById('cancel');
-const floatBtn=document.getElementById('float'),status=document.getElementById('status'),screen=document.getElementById('screen');
+const floatBtn=document.getElementById('float'),status=document.getElementById('status');
 const instructions=document.getElementById('instructions');
 const styleText=document.getElementById('panel-style').textContent;
 let busy=false,activeStream=null,cancelled=false,sending=false,completed=false,panelWindow=null,openingPanel=false,returnTimer=null,countdownTimer=null;
@@ -72,8 +71,6 @@ function closeAll(){
 function syncControls(){
   capture.hidden=completed;
   capture.disabled=!connected||busy||cancelled;
-  screen.hidden=completed||!!panelWindow;
-  screen.disabled=!connected||busy||cancelled||openingPanel;
   floatBtn.hidden=completed||openingPanel||!window.documentPictureInPicture;
   floatBtn.disabled=!connected||busy||cancelled||openingPanel;
   floatBtn.textContent=panelWindow?'Volver a ventana normal':'Activar panel flotante';
@@ -97,13 +94,13 @@ async function openFloatingPanel(automatic=false){
     w.document.body.className='floating';
     const style=w.document.createElement('style');style.textContent=styleText;w.document.head.append(style);
     w.document.body.append(panel);
-    instructions.textContent='Captura la ventana del VAS para que este panel no salga en la evidencia.';
+    instructions.textContent='Muestra el VAS. El panel se cerrará antes de la foto para no aparecer en ella.';
     status.textContent='Panel flotante listo.';
     w.addEventListener('pagehide',()=>{
       if(panelWindow!==w)return;
       panelWindow=null;
       document.body.append(panel);
-      if(!completed&&!busy)instructions.textContent='Para una evidencia limpia, elige la ventana del VAS. Para el escritorio completo, usa el segundo botón.';
+      if(!completed&&!busy)instructions.textContent='Puedes activar el panel flotante o capturar desde esta ventana.';
       syncControls();
     },{once:true});
   }catch(e){
@@ -137,36 +134,41 @@ function jpeg(canvas){
   }
   throw new Error('La captura supera el tamaño permitido.');
 }
-capture.addEventListener('click',()=>takeCapture(false));
-screen.addEventListener('click',()=>takeCapture(true));
-async function takeCapture(fullScreen){
+capture.addEventListener('click',async()=>{
   if(busy||!connected||cancelled||completed)return;
-  if(fullScreen&&panelWindow){status.textContent='Vuelve a ventana normal para capturar el escritorio completo.';return;}
-  // Se solicita el permiso desde la ventana que contiene el botón pulsado.
-  const sourceWindow=panelWindow&&!panelWindow.closed?panelWindow:window;
-  const devices=sourceWindow.navigator.mediaDevices;
+  // El flujo se crea en la ventana auxiliar principal, no en la ventana
+  // flotante, para que cerrar Picture-in-Picture no destruya la captura.
+  // Chromium propaga el gesto de clic de PiP a su ventana de origen.
+  const devices=window.navigator.mediaDevices;
+  if(panelWindow&&window.navigator.userActivation&&!window.navigator.userActivation.isActive){
+    status.textContent='El navegador necesita que captures desde la ventana normal. Pulsa Volver a ventana normal.';
+    return;
+  }
   if(!devices||typeof devices.getDisplayMedia!=='function'){
     status.textContent=panelWindow?'Captura no disponible en el panel. Pulsa Volver a ventana normal y vuelve a intentar.':'Este navegador no admite capturas. Prueba Chrome o Edge.';
     return;
   }
   busy=true;syncControls();let video=null;
   try{
-    status.className='';
-    status.textContent=fullScreen?'Selecciona Pantalla completa y pulsa Compartir.':'Selecciona Ventana y elige el VAS (o su pestaña si está en el navegador).';
-    const options=fullScreen?{video:{displaySurface:'monitor'},audio:false}
-      :{video:{displaySurface:'window'},audio:false,monitorTypeSurfaces:'exclude',selfBrowserSurface:'exclude'};
-    activeStream=await devices.getDisplayMedia(options);
+    status.className='';status.textContent='Selecciona Pantalla completa y pulsa Compartir. Deja el VAS visible.';
+    activeStream=await devices.getDisplayMedia({video:{displaySurface:'monitor'},audio:false});
     if(cancelled)throw new Error('Captura cancelada.');
     const track=activeStream.getVideoTracks()[0];
     if(!track)throw new Error('No se recibió ninguna pantalla.');
     const surface=track.getSettings?.().displaySurface;
-    if(fullScreen&&surface&&surface!=='monitor')throw new Error('Selecciona Pantalla completa para esta modalidad.');
-    if(!fullScreen&&surface!=='window'&&surface!=='browser')throw new Error('Selecciona la ventana o pestaña del VAS, no la pantalla completa, para evitar que aparezca el panel.');
+    if(surface&&surface!=='monitor')throw new Error('Selecciona Pantalla completa, no una ventana ni una pestaña.');
     video=document.createElement('video');video.muted=true;video.playsInline=true;video.srcObject=activeStream;
     await waitFrame(video);
     for(let n=5;n>0;n--){
       if(cancelled||track.readyState!=='live')throw new Error('Se interrumpió la captura.');
-      status.textContent='Captura en '+n+' s. '+(fullScreen?'Muestra el VAS y deja la ventana auxiliar detrás.':'Muestra el diagnóstico dentro de la ventana seleccionada.');
+      status.textContent='Captura en '+n+' s. Muestra el diagnóstico VAS.';
+      if(n>3&&panelWindow)status.textContent='El panel se ocultará. Deja el VAS visible: captura en '+n+' s.';
+      if(n===3&&panelWindow&&!panelWindow.closed){
+        const floating=panelWindow;
+        floating.close();
+        await new Promise(resolve=>setTimeout(resolve,200));
+        if(!floating.closed)throw new Error('No se pudo ocultar el panel flotante. Prueba desde la ventana normal.');
+      }
       await new Promise(resolve=>setTimeout(resolve,1000));
     }
     if(cancelled||track.readyState!=='live')throw new Error('Se interrumpió la captura.');
@@ -196,7 +198,7 @@ async function takeCapture(fullScreen){
     stop();if(video){video.pause();video.srcObject=null;}
     if(!sending){busy=false;syncControls();}
   }
-}
+});
 window.addEventListener('message',event=>{
   if(!connected||event.origin!==parentOrigin||event.source!==openerWindow||event.data?.token!==token)return;
   if(event.data.type==='PDI_CAPTURE_ACK'&&sending){
@@ -224,13 +226,13 @@ window.addEventListener('pagehide',stop);
 syncControls();
 if(connected){
   status.textContent='Listo para capturar.';
-  instructions.textContent='Elige la ventana del VAS para una evidencia limpia.';
+  instructions.textContent='Captura toda la pantalla, incluida la hora. Deja el VAS visible antes de la foto.';
   if(window.documentPictureInPicture){
     // Una única solicitud automática. Si el navegador requiere activación
     // explícita, aparece el botón y no se insiste en segundo plano.
     openFloatingPanel(true);
   }else{
-    instructions.textContent='Elige la ventana del VAS para una captura limpia, o pantalla completa si la necesitas.';
+    instructions.textContent='Tu navegador no admite el panel flotante. Usa la captura desde esta ventana.';
   }
 }else{
   status.textContent='Abre esta página desde el botón Capturar pantalla de CONTROL PDI.';
