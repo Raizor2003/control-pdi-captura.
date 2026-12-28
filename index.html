@@ -5,17 +5,35 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Captura VAS | CONTROL PDI</title>
-<style>
-*{box-sizing:border-box}body{font:16px system-ui,sans-serif;background:#f0f4f6;color:#213746;margin:0;padding:20px;display:grid;min-height:100vh;place-items:center}main{max-width:480px;width:100%;background:#fff;border:1px solid #d4e1e7;border-radius:16px;padding:24px}h1{font-size:23px;margin:0 0 12px}p{line-height:1.5;margin:8px 0}button{font:inherit;font-weight:650;cursor:pointer;border-radius:9px;min-height:45px;padding:11px 15px;border:1px solid #c3d6e1;background:#fff;color:#245e78;width:100%;margin-top:10px}button.primary{background:#245e78;color:white;border:0}button:disabled{opacity:.5;cursor:not-allowed}#status{padding:12px;background:#e9f2f5;border-radius:8px;overflow-wrap:anywhere;font-size:14px}small{display:block;color:#536b79;margin-top:10px}</style>
+<style id="panel-style">
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{font:15px system-ui,sans-serif;background:#f0f4f6;color:#213746;margin:0;padding:14px;display:grid;min-height:100vh;place-items:center}
+main{max-width:420px;width:100%;background:#fff;border:1px solid #d4e1e7;border-radius:14px;padding:18px}
+h1{font-size:21px;margin:0 0 10px}p{line-height:1.4;margin:8px 0}
+button{font:inherit;font-weight:650;cursor:pointer;border-radius:9px;min-height:43px;padding:9px 12px;border:1px solid #c3d6e1;background:#fff;color:#245e78;width:100%;margin-top:8px}
+button.primary{background:#245e78;color:white;border:0}button:disabled{opacity:.55;cursor:not-allowed}
+#status{padding:10px;background:#e9f2f5;border-radius:8px;overflow-wrap:anywhere;font-size:13px}
+#status.success{background:#e0f2e8;color:#17613b;font-weight:700}
+small{display:block;color:#536b79;margin-top:9px;font-size:11px}
+body.floating{padding:8px;display:block;min-height:100vh}
+body.floating main{padding:11px;border-radius:10px}
+body.floating h1{font-size:16px;margin:0 0 5px}
+body.floating #instructions{font-size:12px}body.floating #status{font-size:12px;margin:6px 0}
+body.floating button{font-size:13px;min-height:36px;margin-top:5px;padding:6px 8px}
+body.floating small{font-size:10px;margin-top:5px}
+</style>
 </head>
 <body>
-<main>
+<main id="panel">
 <h1>Captura de pantalla del VAS</h1>
-<p>Selecciona <strong>Pantalla completa</strong> y cambia a la aplicación de diagnóstico durante los cinco segundos de espera.</p>
-<button id="capture" class="primary" disabled>Capturar pantalla completa</button>
-<button id="cancel">Cancelar</button>
+<p id="instructions">Activa el panel flotante si tu navegador lo permite o realiza la captura desde esta ventana.</p>
+<button id="float" type="button" disabled>Activar panel flotante</button>
+<button id="capture" class="primary" type="button" disabled>Capturar pantalla completa</button>
+<button id="return" class="primary" type="button" hidden>Volver a CONTROL PDI</button>
+<button id="cancel" type="button">Cancelar</button>
 <p id="status" role="status" aria-live="polite">Comprobando conexión con CONTROL PDI…</p>
-<small>La imagen se envía a la ventana de CONTROL PDI. No se publica ni se almacena en GitHub.</small>
+<small>La imagen se envía a CONTROL PDI. No se publica ni se almacena en GitHub.</small>
 </main>
 <script>
 'use strict';
@@ -23,10 +41,11 @@ const params=new URLSearchParams(location.hash.slice(1));
 const token=params.get('token')||'';
 const parentOrigin=params.get('parentOrigin')||'';
 const openerWindow=window.opener;
-const capture=document.getElementById('capture');
-const cancel=document.getElementById('cancel');
-const status=document.getElementById('status');
-let busy=false,activeStream=null,cancelled=false,sending=false;
+const panel=document.getElementById('panel'),capture=document.getElementById('capture'),cancel=document.getElementById('cancel');
+const floatBtn=document.getElementById('float'),returnBtn=document.getElementById('return'),status=document.getElementById('status');
+const instructions=document.getElementById('instructions');
+const styleText=document.getElementById('panel-style').textContent;
+let busy=false,activeStream=null,cancelled=false,sending=false,completed=false,panelWindow=null;
 function trustedOrigin(origin){
   try{
     const url=new URL(origin);
@@ -44,6 +63,50 @@ function send(type,data){
 function stop(){
   if(activeStream){activeStream.getTracks().forEach(t=>t.stop());activeStream=null;}
 }
+function focusPDI(){
+  try{openerWindow.focus();}catch(_){}
+  try{send('PDI_RETURN_REQUEST');}catch(_){}
+}
+function closeAll(){
+  cancelled=true;stop();
+  if(panelWindow&&!panelWindow.closed){try{panelWindow.close();}catch(_){}}
+  window.close();
+}
+function syncControls(){
+  capture.hidden=completed;
+  capture.disabled=!connected||busy||cancelled;
+  returnBtn.hidden=!completed;
+  floatBtn.hidden=completed||!window.documentPictureInPicture;
+  floatBtn.disabled=!connected||busy||cancelled;
+  floatBtn.textContent=panelWindow?'Volver a ventana normal':'Activar panel flotante';
+  cancel.textContent=completed?'Cerrar':'Cancelar';
+}
+floatBtn.addEventListener('click',async()=>{
+  if(!connected||busy||completed)return;
+  if(panelWindow){panelWindow.close();return;}
+  if(!window.documentPictureInPicture)return;
+  try{
+    const w=await window.documentPictureInPicture.requestWindow({width:330,height:330});
+    panelWindow=w;
+    w.document.title='Captura CONTROL PDI';
+    w.document.body.className='floating';
+    const style=w.document.createElement('style');style.textContent=styleText;w.document.head.append(style);
+    w.document.body.append(panel);
+    instructions.textContent='Mueve el panel a un borde de la pantalla. Pulsa Capturar para empezar.';
+    status.textContent='Panel flotante listo.';
+    w.addEventListener('pagehide',()=>{
+      if(panelWindow!==w)return;
+      panelWindow=null;
+      document.body.append(panel);
+      if(!completed&&!busy)instructions.textContent='Puedes activar el panel flotante o capturar desde esta ventana.';
+      syncControls();
+    },{once:true});
+    syncControls();
+  }catch(e){
+    status.textContent='No se pudo abrir el panel flotante. Puedes usar Capturar pantalla desde esta ventana.';
+    syncControls();
+  }
+});
 function waitFrame(video){
   return new Promise((resolve,reject)=>{
     let timer,done=false;
@@ -67,14 +130,18 @@ function jpeg(canvas){
   throw new Error('La captura supera el tamaño permitido.');
 }
 capture.addEventListener('click',async()=>{
-  if(busy||!connected||cancelled)return;
-  if(!navigator.mediaDevices||typeof navigator.mediaDevices.getDisplayMedia!=='function'){
-    status.textContent='Este navegador no admite capturas. Prueba Chrome o Edge.';return;
+  if(busy||!connected||cancelled||completed)return;
+  // Se solicita el permiso desde la ventana que contiene el botón pulsado.
+  const sourceWindow=panelWindow&&!panelWindow.closed?panelWindow:window;
+  const devices=sourceWindow.navigator.mediaDevices;
+  if(!devices||typeof devices.getDisplayMedia!=='function'){
+    status.textContent=panelWindow?'Captura no disponible en el panel. Pulsa Volver a ventana normal y vuelve a intentar.':'Este navegador no admite capturas. Prueba Chrome o Edge.';
+    return;
   }
-  busy=true;capture.disabled=true;let video=null;
+  busy=true;syncControls();let video=null;
   try{
-    status.textContent='Selecciona Pantalla completa y pulsa Compartir.';
-    activeStream=await navigator.mediaDevices.getDisplayMedia({video:{displaySurface:'monitor'},audio:false});
+    status.className='';status.textContent='Selecciona Pantalla completa y pulsa Compartir.';
+    activeStream=await devices.getDisplayMedia({video:{displaySurface:'monitor'},audio:false});
     if(cancelled)throw new Error('Captura cancelada.');
     const track=activeStream.getVideoTracks()[0];
     if(!track)throw new Error('No se recibió ninguna pantalla.');
@@ -84,7 +151,7 @@ capture.addEventListener('click',async()=>{
     await waitFrame(video);
     for(let n=5;n>0;n--){
       if(cancelled||track.readyState!=='live')throw new Error('Se interrumpió la captura.');
-      status.textContent='Captura en '+n+' s. Cambia a la aplicación VAS ahora.';
+      status.textContent='Captura en '+n+' s. Muestra el diagnóstico VAS.';
       await new Promise(resolve=>setTimeout(resolve,1000));
     }
     if(cancelled||track.readyState!=='live')throw new Error('Se interrumpió la captura.');
@@ -95,34 +162,63 @@ capture.addEventListener('click',async()=>{
     ctx.drawImage(video,0,0,canvas.width,canvas.height);
     const data=jpeg(canvas);
     stop();
-    sending=true;status.textContent='Enviando la imagen a CONTROL PDI…';
+    sending=true;status.textContent='Enviando imagen a CONTROL PDI…';
     send('PDI_CAPTURE_IMAGE',data);
-    setTimeout(()=>{if(sending){status.textContent='CONTROL PDI no confirmó la recepción. Vuelve a la aplicación y revisa las evidencias.';sending=false;busy=false;capture.disabled=false;}},12000);
+    setTimeout(()=>{
+      if(sending){
+        status.textContent='No se confirmó la recepción. Revisa las evidencias en CONTROL PDI antes de reintentar.';
+        sending=false;busy=false;syncControls();
+      }
+    },12000);
   }catch(e){
-    if(!cancelled)status.textContent=e.name==='NotAllowedError'?'Captura cancelada o no permitida. Comprueba los permisos y vuelve a intentar.':(e.message||'No se pudo capturar.');
+    if(!cancelled){
+      status.textContent=e.name==='NotAllowedError'||e.name==='InvalidStateError'
+        ?'Captura no autorizada o no disponible'+(panelWindow?'. Pulsa Volver a ventana normal y prueba de nuevo.':'. Comprueba los permisos y vuelve a intentar.')
+        :(e.message||'No se pudo capturar.');
+    }
     sending=false;
   }finally{
     stop();if(video){video.pause();video.srcObject=null;}
-    if(!sending){busy=false;capture.disabled=cancelled||!connected;}
+    if(!sending){busy=false;syncControls();}
   }
 });
 window.addEventListener('message',event=>{
-  if(!connected||event.origin!==parentOrigin||event.source!==openerWindow||!sending)return;
-  if(event.data?.type==='PDI_CAPTURE_ACK'&&event.data.token===token){
-    sending=false;cancelled=true;capture.disabled=true;status.textContent='Captura recibida por CONTROL PDI. Volviendo…';
-    // Intenta devolver el foco solo después de confirmar que la imagen llegó.
-    try{openerWindow.focus();}catch(_){}
-    window.close();
+  if(!connected||event.origin!==parentOrigin||event.source!==openerWindow||event.data?.token!==token)return;
+  if(event.data.type==='PDI_CAPTURE_ACK'&&sending){
+    sending=false;busy=false;completed=true;
+    status.className='success';status.textContent='✓ Captura tomada y recibida por CONTROL PDI.';
+    instructions.textContent='Intentando regresar automáticamente. Si no vuelve, pulsa el botón.';
+    syncControls();
+    focusPDI();
+  }
+  if(event.data.type==='PDI_RETURN_FOCUSED'&&completed){
+    closeAll();
   }
 });
+returnBtn.addEventListener('click',()=>{
+  if(!completed)return;
+  status.textContent='✓ Captura tomada. Volviendo a CONTROL PDI…';
+  // Clic deliberado del usuario: el navegador puede aceptar mejor el cambio de foco.
+  focusPDI();
+  setTimeout(()=>{
+    if(!cancelled){
+      status.textContent='✓ Captura tomada. Si no volvió, usa Alt + Tab. Tu foto está guardada en el formulario.';
+      instructions.textContent='Puedes mantener este panel o cerrarlo.';
+    }
+  },1500);
+});
 cancel.addEventListener('click',()=>{
-  cancelled=true;stop();capture.disabled=true;
-  if(connected){try{send('PDI_CAPTURE_CANCEL');}catch(_){}}
-  window.close();
+  if(connected&&!completed){try{send('PDI_CAPTURE_CANCEL');}catch(_){}}
+  closeAll();
 });
 window.addEventListener('pagehide',stop);
-if(connected){capture.disabled=false;status.textContent='Listo para capturar.';}
-else{status.textContent='Abre esta página desde el botón Capturar pantalla de CONTROL PDI.';}
+syncControls();
+if(connected){
+  status.textContent='Listo para capturar.';
+  if(!window.documentPictureInPicture)instructions.textContent='Tu navegador no admite el panel flotante. Usa la captura desde esta ventana.';
+}else{
+  status.textContent='Abre esta página desde el botón Capturar pantalla de CONTROL PDI.';
+}
 </script>
 </body>
 </html>
