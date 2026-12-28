@@ -27,7 +27,7 @@ body.floating small{font-size:10px;margin-top:5px}
 <body>
 <main id="panel">
 <h1>Captura de pantalla del VAS</h1>
-<p id="instructions">Activa el panel flotante si tu navegador lo permite o realiza la captura desde esta ventana.</p>
+<p id="instructions">Preparando la pantalla de captura…</p>
 <button id="float" type="button" disabled>Activar panel flotante</button>
 <button id="capture" class="primary" type="button" disabled>Capturar pantalla completa</button>
 <button id="return" class="primary" type="button" hidden>Volver a CONTROL PDI</button>
@@ -45,7 +45,7 @@ const panel=document.getElementById('panel'),capture=document.getElementById('ca
 const floatBtn=document.getElementById('float'),returnBtn=document.getElementById('return'),status=document.getElementById('status');
 const instructions=document.getElementById('instructions');
 const styleText=document.getElementById('panel-style').textContent;
-let busy=false,activeStream=null,cancelled=false,sending=false,completed=false,panelWindow=null,openingPanel=false;
+let busy=false,activeStream=null,cancelled=false,sending=false,completed=false,panelWindow=null,openingPanel=false,returnTimer=null;
 function trustedOrigin(origin){
   try{
     const url=new URL(origin);
@@ -71,6 +71,7 @@ function focusPDI(){
   try{send('PDI_RETURN_REQUEST');}catch(_){}
 }
 function closeAll(){
+  clearTimeout(returnTimer);
   cancelled=true;stop();
   if(panelWindow&&!panelWindow.closed){try{panelWindow.close();}catch(_){}}
   window.close();
@@ -194,9 +195,12 @@ window.addEventListener('message',event=>{
   if(event.data.type==='PDI_CAPTURE_ACK'&&sending){
     sending=false;busy=false;completed=true;
     status.className='success';status.textContent='✓ Captura tomada y recibida por CONTROL PDI.';
-    instructions.textContent='Intentando regresar automáticamente. Si no vuelve, pulsa el botón.';
+    instructions.textContent='Cerrando el panel para regresar a tu ficha de CONTROL PDI…';
     syncControls();
     focusPDI();
+    // La foto ya fue aceptada por la ficha original. No esperar indefinidamente
+    // una confirmación de foco, que el navegador puede negar.
+    returnTimer=setTimeout(closeAll,1200);
   }
   if(event.data.type==='PDI_RETURN_FOCUSED'&&completed){
     closeAll();
@@ -204,15 +208,9 @@ window.addEventListener('message',event=>{
 });
 returnBtn.addEventListener('click',()=>{
   if(!completed)return;
-  status.textContent='✓ Captura tomada. Volviendo a CONTROL PDI…';
-  // El clic expreso permite solicitar foco directamente a la ventana principal.
+  status.textContent='✓ Captura tomada. Cerrando para volver a CONTROL PDI…';
   focusPDI();
-  setTimeout(()=>{
-    if(!cancelled){
-      status.textContent='✓ Captura tomada. Si no volvió, usa Alt + Tab. Tu foto está guardada en el formulario.';
-      instructions.textContent='Puedes mantener este panel o cerrarlo.';
-    }
-  },1500);
+  closeAll();
 });
 cancel.addEventListener('click',()=>{
   if(connected&&!completed){try{send('PDI_CAPTURE_CANCEL');}catch(_){}}
