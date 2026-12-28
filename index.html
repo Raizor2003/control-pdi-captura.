@@ -45,7 +45,7 @@ const panel=document.getElementById('panel'),capture=document.getElementById('ca
 const floatBtn=document.getElementById('float'),returnBtn=document.getElementById('return'),status=document.getElementById('status');
 const instructions=document.getElementById('instructions');
 const styleText=document.getElementById('panel-style').textContent;
-let busy=false,activeStream=null,cancelled=false,sending=false,completed=false,panelWindow=null;
+let busy=false,activeStream=null,cancelled=false,sending=false,completed=false,panelWindow=null,openingPanel=false;
 function trustedOrigin(origin){
   try{
     const url=new URL(origin);
@@ -64,7 +64,10 @@ function stop(){
   if(activeStream){activeStream.getTracks().forEach(t=>t.stop());activeStream=null;}
 }
 function focusPDI(){
+  // Apps Script ejecuta su HTML en un iframe. Intentar enfocar la ventana
+  // superior evita limitar la solicitud al marco interno de CONTROL PDI.
   try{openerWindow.focus();}catch(_){}
+  try{openerWindow.top.focus();}catch(_){}
   try{send('PDI_RETURN_REQUEST');}catch(_){}
 }
 function closeAll(){
@@ -76,15 +79,16 @@ function syncControls(){
   capture.hidden=completed;
   capture.disabled=!connected||busy||cancelled;
   returnBtn.hidden=!completed;
-  floatBtn.hidden=completed||!window.documentPictureInPicture;
-  floatBtn.disabled=!connected||busy||cancelled;
+  floatBtn.hidden=completed||openingPanel||!window.documentPictureInPicture;
+  floatBtn.disabled=!connected||busy||cancelled||openingPanel;
   floatBtn.textContent=panelWindow?'Volver a ventana normal':'Activar panel flotante';
   cancel.textContent=completed?'Cerrar':'Cancelar';
 }
-floatBtn.addEventListener('click',async()=>{
-  if(!connected||busy||completed)return;
-  if(panelWindow){panelWindow.close();return;}
+async function openFloatingPanel(automatic=false){
+  if(!connected||busy||completed||openingPanel)return;
+  if(panelWindow){if(!automatic)panelWindow.close();return;}
   if(!window.documentPictureInPicture)return;
+  openingPanel=true;syncControls();
   try{
     const w=await window.documentPictureInPicture.requestWindow({width:330,height:330});
     panelWindow=w;
@@ -101,12 +105,15 @@ floatBtn.addEventListener('click',async()=>{
       if(!completed&&!busy)instructions.textContent='Puedes activar el panel flotante o capturar desde esta ventana.';
       syncControls();
     },{once:true});
-    syncControls();
   }catch(e){
-    status.textContent='No se pudo abrir el panel flotante. Puedes usar Capturar pantalla desde esta ventana.';
-    syncControls();
+    status.textContent=automatic
+      ?'El navegador requiere un clic para abrir el panel flotante. Pulsa Activar panel flotante o captura desde esta ventana.'
+      :'No se pudo abrir el panel flotante. Puedes usar Capturar pantalla desde esta ventana.';
+  }finally{
+    openingPanel=false;syncControls();
   }
-});
+}
+floatBtn.addEventListener('click',()=>openFloatingPanel(false));
 function waitFrame(video){
   return new Promise((resolve,reject)=>{
     let timer,done=false;
@@ -198,7 +205,7 @@ window.addEventListener('message',event=>{
 returnBtn.addEventListener('click',()=>{
   if(!completed)return;
   status.textContent='✓ Captura tomada. Volviendo a CONTROL PDI…';
-  // Clic deliberado del usuario: el navegador puede aceptar mejor el cambio de foco.
+  // El clic expreso permite solicitar foco directamente a la ventana principal.
   focusPDI();
   setTimeout(()=>{
     if(!cancelled){
@@ -215,7 +222,13 @@ window.addEventListener('pagehide',stop);
 syncControls();
 if(connected){
   status.textContent='Listo para capturar.';
-  if(!window.documentPictureInPicture)instructions.textContent='Tu navegador no admite el panel flotante. Usa la captura desde esta ventana.';
+  if(window.documentPictureInPicture){
+    // Una única solicitud automática. Si el navegador requiere activación
+    // explícita, aparece el botón y no se insiste en segundo plano.
+    openFloatingPanel(true);
+  }else{
+    instructions.textContent='Tu navegador no admite el panel flotante. Usa la captura desde esta ventana.';
+  }
 }else{
   status.textContent='Abre esta página desde el botón Capturar pantalla de CONTROL PDI.';
 }
