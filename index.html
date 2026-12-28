@@ -30,8 +30,8 @@ body.floating small{font-size:10px;margin-top:5px}
 <p id="instructions">Preparando la pantalla de captura…</p>
 <button id="float" type="button" disabled>Activar panel flotante</button>
 <button id="capture" class="primary" type="button" disabled>Capturar pantalla completa</button>
-<button id="cancel" type="button">Cancelar</button>
 <p id="status" role="status" aria-live="polite">Comprobando conexión con CONTROL PDI…</p>
+<button id="cancel" type="button">Cancelar</button>
 <small>La imagen se envía a CONTROL PDI. No se publica ni se almacena en GitHub.</small>
 </main>
 <script>
@@ -44,7 +44,7 @@ const panel=document.getElementById('panel'),capture=document.getElementById('ca
 const floatBtn=document.getElementById('float'),status=document.getElementById('status');
 const instructions=document.getElementById('instructions');
 const styleText=document.getElementById('panel-style').textContent;
-let busy=false,activeStream=null,cancelled=false,sending=false,completed=false,panelWindow=null,openingPanel=false,returnTimer=null;
+let busy=false,activeStream=null,cancelled=false,sending=false,completed=false,panelWindow=null,openingPanel=false,returnTimer=null,countdownTimer=null;
 function trustedOrigin(origin){
   try{
     const url=new URL(origin);
@@ -63,7 +63,7 @@ function stop(){
   if(activeStream){activeStream.getTracks().forEach(t=>t.stop());activeStream=null;}
 }
 function closeAll(){
-  clearTimeout(returnTimer);
+  clearTimeout(returnTimer);clearInterval(countdownTimer);
   cancelled=true;stop();
   if(panelWindow&&!panelWindow.closed){try{panelWindow.close();}catch(_){}}
   window.close();
@@ -74,8 +74,10 @@ function syncControls(){
   floatBtn.hidden=completed||openingPanel||!window.documentPictureInPicture;
   floatBtn.disabled=!connected||busy||cancelled||openingPanel;
   floatBtn.textContent=panelWindow?'Volver a ventana normal':'Activar panel flotante';
-  cancel.hidden=completed;
-  instructions.hidden=completed;
+  cancel.hidden=false;
+  cancel.textContent=completed?'Cerrar':'Cancelar';
+  cancel.classList.toggle('primary',completed);
+  instructions.hidden=false;
   panel.querySelector('h1').hidden=completed;
   panel.querySelector('small').hidden=completed;
 }
@@ -190,11 +192,18 @@ window.addEventListener('message',event=>{
   if(event.data.type==='PDI_CAPTURE_ACK'&&sending){
     sending=false;busy=false;completed=true;
     status.className='success';
-    status.textContent='✓ Toma de pantalla exitosa. Vuelve al aplicativo.';
+    status.textContent='✓ Captura de pantalla exitosa. Vuelve a la página web.';
     syncControls();
-    // Mostrar únicamente la confirmación durante cuatro segundos.
-    // No cerrar antes por mensajes de foco de versiones anteriores de CONTROL PDI.
-    returnTimer=setTimeout(closeAll,4000);
+    // El temporizador comienza únicamente al confirmar la recepción.
+    // Los mensajes antiguos de foco no pueden cerrar la confirmación antes.
+    const deadline=Date.now()+5000;
+    const updateCountdown=()=>{
+      const seconds=Math.max(1,Math.ceil((deadline-Date.now())/1000));
+      instructions.textContent='Cierre automático en '+seconds+' s.';
+    };
+    updateCountdown();
+    countdownTimer=setInterval(updateCountdown,200);
+    returnTimer=setTimeout(closeAll,5000);
   }
 });
 cancel.addEventListener('click',()=>{
